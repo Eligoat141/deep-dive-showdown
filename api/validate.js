@@ -73,7 +73,7 @@ module.exports = async function handler(req, res) {
     const message = payload.choices?.[0]?.message;
     if (message?.refusal || !message?.content) return res.status(502).json({ error: 'AI could not validate this answer' });
     const parsed = JSON.parse(message.content);
-    if (typeof parsed.valid !== 'boolean' || !Number.isFinite(Number(parsed.rarity)) || typeof parsed.canonical_answer !== 'string' || (parsed.valid && !parsed.canonical_answer.trim()) || typeof parsed.reason !== 'string' || typeof parsed.correction_suggestion !== 'string' || !Number.isFinite(Number(parsed.correction_confidence)) {
+    if (typeof parsed.valid !== 'boolean' || !Number.isFinite(Number(parsed.rarity)) || typeof parsed.canonical_answer !== 'string' || (parsed.valid && !parsed.canonical_answer.trim()) || typeof parsed.reason !== 'string' || typeof parsed.correction_suggestion !== 'string' || !Number.isFinite(Number(parsed.correction_confidence))) {
       return res.status(502).json({ error: 'AI returned an invalid result' });
     }
     const valid = parsed.valid;
