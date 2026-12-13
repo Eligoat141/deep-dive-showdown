@@ -25,7 +25,7 @@ module.exports = async function handler(req, res) {
     'If the prompt is ambiguous, interpret it in the ordinary broad trivia sense. If the answer is a valid member/example of the requested category, accept it.',
     'Rarity is an estimate of how uncommon this answer would be among ordinary players answering this prompt: 1 = extremely obvious/common, 100 = exceptionally obscure. It is not a measure of correctness or quality.',
     'Use conservative rarity estimates. Common answers should usually be 5-25, recognizable but less obvious 26-55, niche 56-80, very obscure 81-95. Reserve 96-100 for genuinely exceptional answers.',
-    'Return JSON only with: valid (boolean), canonical_answer (short normalized name), rarity (integer 0-100; must be 0 if invalid), reason (brief explanation under 18 words).'
+    'Return JSON only with: valid (boolean), canonical_answer (short normalized name when valid, empty string when invalid), rarity (integer 0-100; must be 0 if invalid), reason (brief explanation under 18 words).'
   ].join(' ');
   try {
     const upstream = await fetch('https://api.openai.com/v1/chat/completions', {
@@ -68,13 +68,13 @@ module.exports = async function handler(req, res) {
     const message = payload.choices?.[0]?.message;
     if (message?.refusal || !message?.content) return res.status(502).json({ error: 'AI could not validate this answer' });
     const parsed = JSON.parse(message.content);
-    if (typeof parsed.valid !== 'boolean' || !Number.isFinite(Number(parsed.rarity)) || typeof parsed.canonical_answer !== 'string' || !parsed.canonical_answer.trim() || typeof parsed.reason !== 'string') {
+    if (typeof parsed.valid !== 'boolean' || !Number.isFinite(Number(parsed.rarity)) || typeof parsed.canonical_answer !== 'string' || (parsed.valid && !parsed.canonical_answer.trim()) || typeof parsed.reason !== 'string') {
       return res.status(502).json({ error: 'AI returned an invalid result' });
     }
     const valid = parsed.valid;
     return res.status(200).json({
       valid,
-      canonical_answer: String(parsed.canonical_answer).trim().slice(0, 100),
+      canonical_answer: String(parsed.valid ? parsed.canonical_answer : answer).trim().slice(0, 100),
       rarity: valid ? Math.max(1, Math.min(100, Math.round(Number(parsed.rarity)))) : 0,
       reason: String(parsed.reason || (valid ? 'Valid answer.' : 'Does not match the prompt.')).slice(0, 140)
     });
