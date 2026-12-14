@@ -143,7 +143,6 @@ elseif action == "start" then
   room.startedAt = now
   room.phaseEndsAt = now + room.settings.seconds * 1000
   room.selectedMiniGame = room.settings.miniGame
-  if room.settings.rotation == "rotate" then room.selectedMiniGame = "darts" end
 elseif action == "answer" then
   maybeAdvance()
   if room.phase ~= "trivia" then return "ERR:ANSWER_WINDOW_CLOSED" end
@@ -304,7 +303,7 @@ module.exports = async function handler(req, res) {
       };
       const saved=await redisEval("deepdive:room:"+roomCode,"create",{room},now);
       if(saved.error==="ROOM_EXISTS") return json(res,409,{error:"That room code was just taken. Try creating again."});
-      return json(res,200,{room:cleanRoom(saved),token:playerToken,isHost:true});
+      return json(res,200,{room:cleanRoom(saved),token:playerToken,playerId,isHost:true});
     }
     if (!/^[A-Z0-9]{6}$/.test(code)) return json(res,400,{error:"Enter a valid 6-character room code."});
     const key="deepdive:room:"+code;
@@ -321,7 +320,7 @@ module.exports = async function handler(req, res) {
         ROOM_FULL:"This room is full (8 players maximum).",
         NAME_TAKEN:"That name is already in the room."
       })[result.error]||"Could not join that room."});
-      return json(res,200,{room:cleanRoom(result),token:playerToken,isHost:false});
+      return json(res,200,{room:cleanRoom(result),token:playerToken,playerId,isHost:false});
     }
 
     if (!token) return json(res,401,{error:"Your room session is missing. Rejoin the room."});
