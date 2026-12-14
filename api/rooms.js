@@ -187,7 +187,14 @@ elseif action == "next" then
     room.phase = "trivia"
     room.phaseEndsAt = now + room.settings.seconds * 1000
     room.selectedMiniGame = room.settings.miniGame
-    if room.settings.rotation == "rotate" then room.selectedMiniGame = ARGV[4] end
+    if room.settings.rotation == "rotate" then
+    local games = {"darts", "tug", "golf", "reaction", "memory"}
+    local current = 1
+    for i,g in ipairs(games) do if g == room.selectedMiniGame then current = i end end
+    room.selectedMiniGame = games[(current % #games) + 1]
+  else
+    room.selectedMiniGame = room.settings.miniGame
+  end
     for _,p in ipairs(room.players or {}) do p.triviaPoints = 0; p.miniBonus = 0; p.lastRoundPoints = 0 end
   end
 elseif action == "leave" then
@@ -208,10 +215,36 @@ function json(res, status, body) {
   res.setHeader("Cache-Control", "no-store");
   return res.end(JSON.stringify(body));
 }
-function cleanRoom(room) {
+function cleanRoom(room, requesterToken) {
   const copy = JSON.parse(JSON.stringify(room));
   delete copy.hostToken;
-  for (const p of copy.players || []) delete p.token;
+  const currentRound = String(copy.round || 0);
+  const requester = (room.players || []).find(p => p.token === requesterToken);
+  const active = (room.players || []).filter(p => p.left !== true);
+  const countFor = field => active.filter(p => p[field] && p[field][currentRound] !== undefined).length;
+  copy.progress = {
+    activePlayers: active.length,
+    answeredPlayers: countFor("answers"),
+    miniSubmittedPlayers: countFor("miniScores")
+  };
+  const revealAllowed = copy.phase === "results" || copy.phase === "finished";
+  for (let i = 0; i < (copy.players || []).length; i++) {
+    const player = copy.players[i];
+    const raw = (room.players || [])[i] || {};
+    delete player.token;
+    if (revealAllowed) {
+      player.answers = {};
+      player.miniScores = {};
+    } else if (requester && raw.id === requester.id) {
+      player.answers = raw.answers && raw.answers[currentRound] !== undefined
+        ? { [currentRound]: raw.answers[currentRound] } : {};
+      player.miniScores = raw.miniScores && raw.miniScores[currentRound] !== undefined
+        ? { [currentRound]: raw.miniScores[currentRound] } : {};
+    } else {
+      player.answers = {};
+      player.miniScores = {};
+    }
+  }
   return copy;
 }
 async function redisEval(key, action, payload, now, extra) {
@@ -291,7 +324,7 @@ module.exports = async function handler(req, res) {
     if (action === "create") {
       const name = String(body.name || "").trim().replace(/\s+/g," ").slice(0,18);
       if (name.length < 2) return json(res,400,{error:"Enter a player name (2–18 characters)."});
-      const roomCode = Array.from({length:6},()=> "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[Math.floor(Math.random()*32)]).join("");
+      const roomCode = Array.from({length:6},()=> "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[Math.floor(Math.random()*32)+1]).join("");
       const playerToken = require("crypto").randomBytes(24).toString("hex");
       const playerId = require("crypto").randomBytes(4).toString("hex");
       const room = {
@@ -303,7 +336,7 @@ module.exports = async function handler(req, res) {
       };
       const saved=await redisEval("deepdive:room:"+roomCode,"create",{room},now);
       if(saved.error==="ROOM_EXISTS") return json(res,409,{error:"That room code was just taken. Try creating again."});
-      return json(res,200,{room:cleanRoom(saved),token:playerToken,playerId,isHost:true});
+      return json(res,200,{room:cleanRoom(saved, playerToken),token:playerToken,playerId,isHost:true});
     }
     if (!/^[A-Z0-9]{6}$/.test(code)) return json(res,400,{error:"Enter a valid 6-character room code."});
     const key="deepdive:room:"+code;
@@ -320,7 +353,7 @@ module.exports = async function handler(req, res) {
         ROOM_FULL:"This room is full (8 players maximum).",
         NAME_TAKEN:"That name is already in the room."
       })[result.error]||"Could not join that room."});
-      return json(res,200,{room:cleanRoom(result),token:playerToken,playerId,isHost:false});
+      return json(res,200,{room:cleanRoom(result, playerToken),token:playerToken,playerId,isHost:false});
     }
 
     if (!token) return json(res,401,{error:"Your room session is missing. Rejoin the room."});
@@ -338,18 +371,18 @@ module.exports = async function handler(req, res) {
       if (!verdict.valid) return json(res,200,{validation:verdict});
       const saved=await redisEval(key,"answer",{token,answer:{answer,valid:verdict.valid,rarity:verdict.rarity,canonical:verdict.canonical,reason:verdict.reason}},Date.now());
       if(saved.error)return json(res,409,{error:saved.error==="ANSWER_ALREADY_LOCKED"?"You already locked an answer for this round.":saved.error==="ANSWER_WINDOW_CLOSED"?"The answer window has closed.":"Could not save your answer."});
-      return json(res,200,{validation:verdict,room:cleanRoom(saved)});
+      return json(res,200,{validation:verdict,room:cleanRoom(saved, playerToken)});
     }
     if (action === "skip") {
       const saved=await redisEval(key,"skip",{token},now);
       if(saved.error)return json(res,409,{error:"The answer window has closed or your answer is already locked."});
-      return json(res,200,{room:cleanRoom(saved)});
+      return json(res,200,{room:cleanRoom(saved, token)});
     }
     if (action === "mini-score") {
       const score=Math.max(0,Math.min(10000,Math.floor(Number(body.score)||0)));
       const saved=await redisEval(key,"mini-score",{token,score},now);
       if(saved.error)return json(res,409,{error:saved.error==="MINI_SCORE_ALREADY_LOCKED"?"Your mini-game score is already locked.":"The mini-game window has closed."});
-      return json(res,200,{room:cleanRoom(saved)});
+      return json(res,200,{room:cleanRoom(saved, playerToken)});
     }
     if (action === "start") {
       const settings={
@@ -364,14 +397,13 @@ module.exports = async function handler(req, res) {
       if(!prompt)return json(res,400,{error:"A prompt is required to start the room."});
       const saved=await redisEval(key,"start",{token,prompt,settings},now);
       if(saved.error)return json(res,409,{error:saved.error==="NEED_TWO_PLAYERS"?"Invite at least one friend before starting.":"Only the host can start the room."});
-      return json(res,200,{room:cleanRoom(saved)});
+      return json(res,200,{room:cleanRoom(saved, playerToken)});
     }
     if (action === "next") {
       const prompt=String(body.prompt||"").trim().slice(0,120);
-      const game=MINI_GAMES[Math.max(0,MINI_GAMES.indexOf(body.nextMiniGame))]||"darts";
-      const saved=await redisEval(key,"next",{token,prompt},now,game);
+      const saved=await redisEval(key,"next",{token,prompt},now);
       if(saved.error)return json(res,409,{error:saved.error==="HOST_ONLY"?"Only the host can start the next round.":"Wait for the round results before continuing."});
-      return json(res,200,{room:cleanRoom(saved)});
+      return json(res,200,{room:cleanRoom(saved, playerToken)});
     }
     if (action === "leave") {
       const saved=await redisEval(key,"leave",{token},now);
@@ -380,7 +412,7 @@ module.exports = async function handler(req, res) {
     if (action === "get") {
       const saved=await redisEval(key,"get",{token},now);
       if(saved.error)return json(res,401,{error:"Room session not found. Please rejoin."});
-      return json(res,200,{room:cleanRoom(saved),isHost:saved.hostId===saved.players.find(p=>p.token===token)?.id});
+      return json(res,200,{room:cleanRoom(saved, token),isHost:saved.hostId===saved.players.find(p=>p.token===token)?.id});
     }
     return json(res,400,{error:"Unknown room action."});
   } catch (error) {
