@@ -371,7 +371,7 @@ module.exports = async function handler(req, res) {
       if (!verdict.valid) return json(res,200,{validation:verdict});
       const saved=await redisEval(key,"answer",{token,answer:{answer,valid:verdict.valid,rarity:verdict.rarity,canonical:verdict.canonical,reason:verdict.reason}},Date.now());
       if(saved.error)return json(res,409,{error:saved.error==="ANSWER_ALREADY_LOCKED"?"You already locked an answer for this round.":saved.error==="ANSWER_WINDOW_CLOSED"?"The answer window has closed.":"Could not save your answer."});
-      return json(res,200,{validation:verdict,room:cleanRoom(saved, playerToken)});
+      return json(res,200,{validation:verdict,room:cleanRoom(saved, token)});
     }
     if (action === "skip") {
       const saved=await redisEval(key,"skip",{token},now);
@@ -382,7 +382,7 @@ module.exports = async function handler(req, res) {
       const score=Math.max(0,Math.min(10000,Math.floor(Number(body.score)||0)));
       const saved=await redisEval(key,"mini-score",{token,score},now);
       if(saved.error)return json(res,409,{error:saved.error==="MINI_SCORE_ALREADY_LOCKED"?"Your mini-game score is already locked.":"The mini-game window has closed."});
-      return json(res,200,{room:cleanRoom(saved, playerToken)});
+      return json(res,200,{room:cleanRoom(saved, token)});
     }
     if (action === "start") {
       const settings={
@@ -397,13 +397,13 @@ module.exports = async function handler(req, res) {
       if(!prompt)return json(res,400,{error:"A prompt is required to start the room."});
       const saved=await redisEval(key,"start",{token,prompt,settings},now);
       if(saved.error)return json(res,409,{error:saved.error==="NEED_TWO_PLAYERS"?"Invite at least one friend before starting.":"Only the host can start the room."});
-      return json(res,200,{room:cleanRoom(saved, playerToken)});
+      return json(res,200,{room:cleanRoom(saved, token)});
     }
     if (action === "next") {
       const prompt=String(body.prompt||"").trim().slice(0,120);
       const saved=await redisEval(key,"next",{token,prompt},now);
       if(saved.error)return json(res,409,{error:saved.error==="HOST_ONLY"?"Only the host can start the next round.":"Wait for the round results before continuing."});
-      return json(res,200,{room:cleanRoom(saved, playerToken)});
+      return json(res,200,{room:cleanRoom(saved, token)});
     }
     if (action === "leave") {
       const saved=await redisEval(key,"leave",{token},now);
