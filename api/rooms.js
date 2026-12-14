@@ -55,7 +55,7 @@ local function sweepStalePlayers()
   end
   local active = 0
   for _,p in ipairs(room.players or {}) do if p.left ~= true then active = active + 1 end end
-  if active == 0 then
+  if active == 0 and action ~= "join" then
     room.status = "finished"
     room.phase = "finished"
     room.phaseEndsAt = 0
