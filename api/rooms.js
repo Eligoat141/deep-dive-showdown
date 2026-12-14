@@ -31,7 +31,7 @@ local function isHost(token)
   return token == room.hostToken
 end
 local function sweepStalePlayers()
-  local cutoff = now - 30000
+  local cutoff = now - 60000
   for _,p in ipairs(room.players or {}) do
     if p.left ~= true and (tonumber(p.lastSeen) or 0) < cutoff then
       p.left = true
@@ -159,6 +159,10 @@ if action == "join" then
     if p.left ~= true and string.lower(p.name) == string.lower(name) then return "ERR:NAME_TAKEN" end
   end
   table.insert(room.players, payload.player)
+  if not room.hostToken then
+    room.hostToken = payload.player.token
+    room.hostId = payload.player.id
+  end
 elseif action == "get" or action == "refresh" then
   if not me then return "ERR:INVALID_PLAYER" end
   me.lastSeen = now
