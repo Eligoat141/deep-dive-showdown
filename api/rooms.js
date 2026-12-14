@@ -335,7 +335,7 @@ module.exports = async function handler(req, res) {
     if (action === "create") {
       const name = String(body.name || "").trim().replace(/\s+/g," ").slice(0,18);
       if (name.length < 2) return json(res,400,{error:"Enter a player name (2–18 characters)."});
-      const roomCode = Array.from({length:6},()=> "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[Math.floor(Math.random()*32)+1]).join("");
+      const roomCode = Array.from({length:6},()=> "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[Math.floor(Math.random()*32)]).join("");
       const playerToken = require("crypto").randomBytes(24).toString("hex");
       const playerId = require("crypto").randomBytes(4).toString("hex");
       const room = {
