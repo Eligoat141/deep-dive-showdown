@@ -393,7 +393,7 @@ module.exports = async function handler(req, res) {
       const current=await redisEval(key,"get",{token},now);
       if(current.error)return json(res,401,{error:"Your room session is no longer valid."});
       const submitted=Math.max(0,Math.floor(Number(body.score)||0));
-      const scoreCaps={darts:180,tug:100,golf:430,reaction:1000,memory:950};
+      const scoreCaps={darts:240,tug:100,golf:430,reaction:1000,memory:950};
       const score=Math.min(scoreCaps[current.selectedMiniGame]||1000,submitted);
       const saved=await redisEval(key,"mini-score",{token,score},Date.now());
       if(saved.error)return json(res,409,{error:saved.error==="MINI_SCORE_ALREADY_LOCKED"?"Your mini-game score is already locked.":"The mini-game window has closed."});
