@@ -155,6 +155,16 @@ elseif action == "answer" then
   local all = true
   for _,p in ipairs(room.players or {}) do if p.left ~= true and not (p.answers and p.answers[key]) then all = false end end
   if all then finishTrivia() end
+elseif action == "skip" then
+  maybeAdvance()
+  if room.phase ~= "trivia" then return "ERR:ANSWER_WINDOW_CLOSED" end
+  local key = tostring(room.round)
+  me.answers = me.answers or {}
+  if me.answers[key] then return "ERR:ANSWER_ALREADY_LOCKED" end
+  me.answers[key] = {answer="(No valid answer)",valid=false,rarity=0,canonical="",reason="No accepted answer"}
+  local all = true
+  for _,p in ipairs(room.players or {}) do if p.left ~= true and not (p.answers and p.answers[key]) then all = false end end
+  if all then finishTrivia() end
 elseif action == "mini-score" then
   maybeAdvance()
   if room.phase ~= "mini" then return "ERR:MINI_WINDOW_CLOSED" end
@@ -326,9 +336,15 @@ module.exports = async function handler(req, res) {
       if(recent.length>=20)return json(res,429,{error:"Please slow down and try again in a minute."});
       recent.push(now);recentJudgements.set(ip,recent);
       const verdict=await judge(room.prompt,answer);
+      if (!verdict.valid) return json(res,200,{validation:verdict});
       const saved=await redisEval(key,"answer",{token,answer:{answer,valid:verdict.valid,rarity:verdict.rarity,canonical:verdict.canonical,reason:verdict.reason}},Date.now());
       if(saved.error)return json(res,409,{error:saved.error==="ANSWER_ALREADY_LOCKED"?"You already locked an answer for this round.":saved.error==="ANSWER_WINDOW_CLOSED"?"The answer window has closed.":"Could not save your answer."});
       return json(res,200,{validation:verdict,room:cleanRoom(saved)});
+    }
+    if (action === "skip") {
+      const saved=await redisEval(key,"skip",{token},now);
+      if(saved.error)return json(res,409,{error:"The answer window has closed or your answer is already locked."});
+      return json(res,200,{room:cleanRoom(saved)});
     }
     if (action === "mini-score") {
       const score=Math.max(0,Math.min(10000,Math.floor(Number(body.score)||0)));
