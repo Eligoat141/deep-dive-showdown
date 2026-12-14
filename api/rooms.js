@@ -30,6 +30,38 @@ end
 local function isHost(token)
   return token == room.hostToken
 end
+local function sweepStalePlayers()
+  local cutoff = now - 30000
+  for _,p in ipairs(room.players or {}) do
+    if p.left ~= true and (tonumber(p.lastSeen) or 0) < cutoff then
+      p.left = true
+      p.leftAt = now
+    end
+  end
+  local hostActive = false
+  for _,p in ipairs(room.players or {}) do
+    if p.left ~= true and p.token == room.hostToken then hostActive = true end
+  end
+  if not hostActive then
+    room.hostToken = nil
+    room.hostId = nil
+    for _,p in ipairs(room.players or {}) do
+      if p.left ~= true then
+        room.hostToken = p.token
+        room.hostId = p.id
+        break
+      end
+    end
+  end
+  local active = 0
+  for _,p in ipairs(room.players or {}) do if p.left ~= true then active = active + 1 end end
+  if active == 0 then
+    room.status = "finished"
+    room.phase = "finished"
+    room.phaseEndsAt = 0
+  end
+end
+sweepStalePlayers()
 local function tierPoints(r)
   r = tonumber(r) or 0
   if r <= 0 then return 0 elseif r <= 10 then return 10 elseif r <= 25 then return 15 elseif r <= 45 then return 30 elseif r <= 65 then return 60 elseif r <= 84 then return 85 else return 100 end
