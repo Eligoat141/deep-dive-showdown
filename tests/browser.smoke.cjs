@@ -8,14 +8,14 @@ const server=http.createServer(async(req,res)=>{
  if(req.method==="GET"&&u.pathname==="/"){res.writeHead(200,{"content-type":"text/html"});return res.end(fs.readFileSync(path.join(process.cwd(),"index.html")));}
  if(req.method!=="POST")return reply(res,404,{error:"not found"});
  let raw="";for await(const c of req)raw+=c;let b={};try{b=JSON.parse(raw)}catch{}
- if(u.pathname==="/api/validate")return reply(res,200,{valid:!!b.answer.trim(),canonical_answer:b.answer,rarity:52,reason:"Accepted by browser smoke test.",correction:"",correction_confidence:0});
+ if(u.pathname==="/api/validate"){const typo=b.answer.toLowerCase()==="otterr";return reply(res,200,{valid:!!b.answer.trim()&&!typo,canonical_answer:b.answer,rarity:52,reason:typo?"Possible spelling mistake.":"Accepted by browser smoke test.",correction:typo?"Otter":"",correction_confidence:typo?0.99:0});}
  if(u.pathname==="/api/daily"){
   if(b.action==="info")return reply(res,200,{date:day,timeZone:"Asia/Shanghai",promptCount:7,secondsPerPrompt:25,rankedStarted:!!attempt,rankedComplete:rankedDone,alias:attempt?.alias||"",profile:{streak:2,totalPoints:120,bestScore:120,dives:2}});
   if(b.action==="leaderboard")return reply(res,200,{date:day,totalEntries:board.length,entries:board,yourRank:board.length?1:null,yourEntry:board[0]||null});
   if(b.action==="start"){let resumed=false;if(attempt&&attempt.status==="playing")resumed=true;else attempt={id:"test-attempt",token:"test-token",alias:"Bright Manta 42",ranked:!rankedDone,status:"playing",index:0,score:0,depth:0,correct:0,startedAt:Date.now(),deadlineAt:Date.now()+25000,results:[]};return reply(res,200,{attempt:publicAttempt(),resumed});}
   if(!attempt||b.attemptId!==attempt.id||b.token!==attempt.token)return reply(res,401,{error:"expired"});
   if(b.action==="hint"){if(hintUsed)return reply(res,409,{error:"already used"});hintUsed=true;return reply(res,200,{hints:["Common example","Unusual example","Very obscure example"],hintUsed:true,message:"No points penalty"});}
-  if(b.action==="submit"){if(Number(b.round)!==attempt.index+1)return reply(res,200,{duplicate:true,attempt:publicAttempt()});if(b.answer.toLowerCase()==="nope")return reply(res,200,{verdict:{valid:false,reason:"Try another answer."},attempt:publicAttempt()});attempt.results.push({prompt:prompts[attempt.index],answer:b.answer,valid:true,rarity:70,tier:"Deep Cut",points:85,reason:"Accepted"});attempt.score+=85;attempt.depth+=850;attempt.correct++;attempt.index++;if(attempt.index===7){attempt.status="complete";rankedDone=attempt.ranked;if(attempt.ranked)board=[{rank:1,alias:attempt.alias,score:attempt.score,depth:attempt.depth,correct:attempt.correct,elapsedMs:Date.now()-attempt.startedAt}];}else attempt.deadlineAt=Date.now()+25000;return reply(res,200,{verdict:{valid:true,rarity:70,canonical_answer:b.answer},attempt:publicAttempt()});}
+  if(b.action==="submit"){if(Number(b.round)!==attempt.index+1)return reply(res,200,{duplicate:true,attempt:publicAttempt()});if(b.answer.toLowerCase()==="nope")return reply(res,200,{verdict:{valid:false,reason:"Try another answer.",correction:"",correction_confidence:0},attempt:publicAttempt()});if(b.answer.toLowerCase()==="daily corect")return reply(res,200,{verdict:{valid:false,reason:"Possible typo.",correction:"daily correct",correction_confidence:0.99},attempt:publicAttempt()});attempt.results.push({prompt:prompts[attempt.index],answer:b.answer,valid:true,rarity:70,tier:"Deep Cut",points:85,reason:"Accepted"});attempt.score+=85;attempt.depth+=850;attempt.correct++;attempt.index++;if(attempt.index===7){attempt.status="complete";rankedDone=attempt.ranked;if(attempt.ranked)board=[{rank:1,alias:attempt.alias,score:attempt.score,depth:attempt.depth,correct:attempt.correct,elapsedMs:Date.now()-attempt.startedAt}];}else attempt.deadlineAt=Date.now()+25000;return reply(res,200,{verdict:{valid:true,rarity:70,canonical_answer:b.answer},attempt:publicAttempt()});}
   return reply(res,400,{error:"unknown action"});
  }
  if(u.pathname==="/api/rooms")return reply(res,503,{error:"Rooms disabled in smoke tests."});
@@ -43,7 +43,16 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   await click("#dailyStart");await wait("!document.getElementById('dailyGamePanel').classList.contains('hidden')");
   await click("#dailyHint");await wait("!document.getElementById('dailyHintOutput').hidden");
   await set("#dailyAnswer","nope");await click("#dailySubmit");await wait("document.getElementById('dailyStatus').textContent.includes('Not accepted')");
-  for(let i=1;i<=7;i++){await set("#dailyAnswer","daily answer "+i);await click("#dailySubmit");if(i<7)await wait("document.getElementById('dailyRoundLabel').textContent==='PROMPT "+(i+1)+" OF 7'");else await wait("!document.getElementById('dailyResultPanel').classList.contains('hidden')");}
+  await set("#dailyAnswer","daily corect");await click("#dailySubmit");
+  await wait("!document.getElementById('spellModal').classList.contains('hidden')");
+  assert.equal(await evaluate("document.getElementById('spellSuggestion').textContent"),"daily correct");
+  await evaluate("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))");
+  await wait("document.getElementById('spellModal').classList.contains('hidden')");
+  assert.equal(await evaluate("document.getElementById('dailyAnswer').value"),"daily corect");
+  await click("#dailySubmit");await wait("!document.getElementById('spellModal').classList.contains('hidden')");
+  await evaluate("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))");
+  await wait("document.getElementById('dailyRoundLabel').textContent==='PROMPT 2 OF 7'");
+  for(let i=2;i<=7;i++){await set("#dailyAnswer","daily answer "+i);await click("#dailySubmit");if(i<7)await wait("document.getElementById('dailyRoundLabel').textContent==='PROMPT "+(i+1)+" OF 7'");else await wait("!document.getElementById('dailyResultPanel').classList.contains('hidden')");}
   assert.equal(await evaluate("document.getElementById('dailyFinalScore').textContent"),"595 / 700");
   await wait("document.getElementById('dailyFinalRank').textContent.includes('#1')");
   await click("#dailyBackHome");await wait("!document.getElementById('modePanel').classList.contains('hidden')");
@@ -51,7 +60,12 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   await click(".mode[data-mode='classic']");await set("#matchRounds","1");await set("#playStyle","bot");await set("#difficulty","easy");
   await evaluate("window.__oldRandom=Math.random;Math.random=()=>0.1");
   await click("#start");await wait("!document.getElementById('trivia').classList.contains('hidden')");
-  await set("#answer","Otter");await click("#submit");await wait("!document.getElementById('reveal').classList.contains('hidden')");
+  await set("#answer","Otterr");await click("#submit");await wait("!document.getElementById('spellModal').classList.contains('hidden')");
+  assert.equal(await evaluate("document.getElementById('spellSuggestion').textContent"),"Otter");
+  await click("#keepSpelling");await wait("document.getElementById('status').textContent.includes('Not accepted')");
+  await set("#answer","Otterr");await click("#submit");await wait("!document.getElementById('spellModal').classList.contains('hidden')");
+  await evaluate("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))");
+  await wait("!document.getElementById('reveal').classList.contains('hidden')");
   assert.ok((await evaluate("document.getElementById('results').innerText")).includes("No verified answer"));
   await evaluate("Math.random=window.__oldRandom");
   await click("#next");await wait("!document.getElementById('board').classList.contains('hidden')");await click("#reset");await wait("!document.getElementById('setup').classList.contains('hidden')");
@@ -94,7 +108,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
     await click("#reset");await wait("!document.getElementById('setup').classList.contains('hidden')");
   }
   assert.deepEqual(runtimeErrors,[],"No uncaught browser JavaScript exceptions");
-  console.log("PASS browser smoke: Daily 7-round flow, retry, hint, leaderboard, Easy pass branch, all five mini-games through browser input; no uncaught browser exceptions.");
+  console.log("PASS browser smoke: Daily 7-round flow, typo popup with Enter/Escape and Keep My Answer paths, retry, hint, leaderboard, Classic typo popup with Enter acceptance, Easy pass branch, all five mini-games through browser input; no uncaught browser exceptions.");
   ws.close();
  }finally{chrome.kill("SIGTERM");server.close();}
 })().catch(e=>{console.error(e);process.exit(1);});
