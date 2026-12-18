@@ -76,7 +76,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   await evaluate("Math.random=window.__oldRandom");
   await click("#next");await wait("!document.getElementById('board').classList.contains('hidden')");await click("#reset");await wait("!document.getElementById('setup').classList.contains('hidden')");
 
-  const games=["bubble","tug","golf","reaction","memory"];
+  const games=["bubble","tug","golf","reaction","memory","pong"];
   for(const mini of games){
     await click(".mode[data-mode='showdown']");await set("#matchRounds","1");await set("#playStyle","solo");
     await click("[data-mini='"+mini+"']");await click("#start");
@@ -96,6 +96,9 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
         if(await evaluate("document.getElementById('miniAction').textContent==='Show results'"))break;
       }
       await wait("document.getElementById('miniAction').textContent==='Show results'");
+    }else if(mini==="pong"){
+      await evaluate("(async()=>{const c=document.getElementById('canvas');c.setPointerCapture=()=>{};const r=c.getBoundingClientRect();for(let i=0;i<6;i++){const a={clientX:r.left+380*r.width/760,clientY:r.top+356*r.height/420,pointerId:1,bubbles:true};const b={clientX:r.left+380*r.width/760,clientY:r.top+240*r.height/420,pointerId:1,bubbles:true};c.dispatchEvent(new PointerEvent('pointerdown',a));c.dispatchEvent(new PointerEvent('pointerup',b));await new Promise(r=>setTimeout(r,720));if(document.getElementById('miniAction').textContent==='Show results')break;}return true})()");
+      await wait("document.getElementById('miniAction').textContent==='Show results'",7000);
     }else if(mini==="reaction"){
       await wait("document.getElementById('miniStatus').textContent.includes('GO!')",5500);
       await evaluate("(()=>{const c=document.getElementById('canvas'),r=c.getBoundingClientRect();c.dispatchEvent(new MouseEvent('click',{clientX:r.left+r.width/2,clientY:r.top+r.height/2,bubbles:true}));return true})()");
@@ -107,14 +110,14 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
     }
     await click("#miniAction");await wait("!document.getElementById('reveal').classList.contains('hidden')");
     const results=await evaluate("document.getElementById('results').innerText");
-    const label={bubble:"Bubble Pop",tug:"Tug of War",golf:"Pool Minigolf",reaction:"Reaction Rush",memory:"Memory Grid"}[mini];
+    const label={bubble:"Bubble Pop",tug:"Tug of War",golf:"Pool Minigolf",reaction:"Reaction Rush",memory:"Memory Grid",pong:"Cup Pong"}[mini];
     assert.ok(results.includes(label),mini+" result label missing");
     console.log("PASS browser mini-game: "+label);
     await click("#next");
     await click("#reset");await wait("!document.getElementById('setup').classList.contains('hidden')");
   }
   // Bot-mode coverage: opponents must make meaningful game-specific plays and report real scores.
-  const botCases=["bubble","tug","golf","reaction","memory"];
+  const botCases=["bubble","tug","golf","reaction","memory","pong"];
   for(const mini of botCases){
     await click(".mode[data-mode='showdown']");await set("#matchRounds","1");await set("#playStyle","bot");await set("#difficulty","medium");
     await click("[data-mini='"+mini+"']");
@@ -145,6 +148,14 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
         await sleep(1600);if(await evaluate("document.getElementById('miniAction').textContent==='Show results'"))break;
       }
       await wait("document.getElementById('miniAction').textContent==='Show results'",7000);
+    }else if(mini==="pong"){
+      for(let shot=0;shot<6;shot++){
+        await evaluate("(()=>{const c=document.getElementById('canvas');c.setPointerCapture=()=>{};const r=c.getBoundingClientRect(),a={clientX:r.left+380*r.width/760,clientY:r.top+356*r.height/420,pointerId:1,bubbles:true},b={clientX:r.left+380*r.width/760,clientY:r.top+240*r.height/420,pointerId:1,bubbles:true};c.dispatchEvent(new PointerEvent('pointerdown',a));c.dispatchEvent(new PointerEvent('pointerup',b));return true})()");
+        if(await evaluate("document.getElementById('miniAction').textContent==='Show results'"))break;
+        await wait("document.getElementById('progressHud').textContent.includes('BOT TURN')",3500);
+        await wait("document.getElementById('progressHud').textContent.includes('YOUR TURN')||document.getElementById('miniAction').textContent==='Show results'",3500);
+      }
+      await wait("document.getElementById('miniAction').textContent==='Show results'",12000);
     }else if(mini==="reaction"){
       const state=await evaluate("JSON.stringify({target:document.getElementById('opponentHud').textContent,action:document.getElementById('miniAction').textContent,status:document.getElementById('miniStatus').textContent,player:document.getElementById('playerHud').textContent,progress:document.getElementById('progressHud').textContent})"); const target=JSON.parse(state).target;
       assert.ok(Number(target.replace(/[^0-9]/g,''))>0,"Reaction bot target state: "+state);
@@ -170,18 +181,21 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   // Mobile touch layout: the canvas and primary control must fit an iPhone-sized viewport.
   await send("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:1,mobile:true});
   await click(".mode[data-mode='showdown']");await set("#matchRounds","1");await set("#playStyle","bot");
-  await click("[data-mini='bubble']");await click("#start");await wait("!document.getElementById('trivia').classList.contains('hidden')");
+  await click("[data-mini='pong']");await click("#start");await wait("!document.getElementById('trivia').classList.contains('hidden')");
   await set("#answer","Otter");await click("#submit");await wait("!document.getElementById('miniPanel').classList.contains('hidden')");
-  await click("#miniAction");await wait("document.getElementById('miniAction').textContent.startsWith('POP BUBBLES')");
+  await click("#miniAction");await wait("document.getElementById('miniAction').textContent==='Flick to shoot'");
   const mobile=await evaluate("JSON.stringify({viewport:innerWidth,scroll:document.documentElement.scrollWidth,canvas:document.getElementById('canvas').getBoundingClientRect().width,action:document.getElementById('miniAction').getBoundingClientRect().height,touch:getComputedStyle(document.getElementById('canvas')).touchAction})");
   const mobileLayout=JSON.parse(mobile);
   assert.ok(mobileLayout.scroll<=mobileLayout.viewport+1,"Mini-game must not create horizontal page scrolling on mobile: "+mobile);
   assert.ok(mobileLayout.canvas>=280&&mobileLayout.canvas<=mobileLayout.viewport,"Canvas must fit the mobile viewport: "+mobile);
   assert.ok(mobileLayout.action>=50&&mobileLayout.touch==='none',"Touch controls must be large and gesture-safe: "+mobile);
-  console.log("PASS mobile mini-game: responsive board, no horizontal overflow, touch-safe canvas and large action button.");
+  assert.equal(await evaluate("document.getElementById('miniTitle').textContent"),"Cup Pong");
+  await evaluate("(()=>{const c=document.getElementById('canvas');c.setPointerCapture=()=>{};const r=c.getBoundingClientRect(),a={clientX:r.left+380*r.width/760,clientY:r.top+356*r.height/420,pointerId:1,bubbles:true},b={clientX:r.left+380*r.width/760,clientY:r.top+240*r.height/420,pointerId:1,bubbles:true};c.dispatchEvent(new PointerEvent('pointerdown',a));c.dispatchEvent(new PointerEvent('pointerup',b));return true})()");
+  await wait("document.getElementById('playerHud').textContent.startsWith('1 / 6 CUPS')",2500);
+  console.log("PASS mobile Cup Pong: responsive board, no horizontal overflow, touch-safe flick control and large action button.");
 
   assert.deepEqual(runtimeErrors,[],"No uncaught browser JavaScript exceptions");
-  console.log("PASS browser smoke: Daily 7-round flow, spelling popup, all five mini-games in solo and bot modes, no uncaught browser exceptions.");
+  console.log("PASS browser smoke: Daily 7-round flow, spelling popup, all six mini-games in solo and bot modes, no uncaught browser exceptions.");
   ws.close();
  }finally{chrome.kill("SIGTERM");server.close();}
 })().catch(e=>{console.error(e);process.exit(1);});
