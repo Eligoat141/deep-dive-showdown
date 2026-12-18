@@ -127,6 +127,31 @@ function makeAlias() {
   return ADJECTIVES[crypto.randomInt(ADJECTIVES.length)] + " " +
     CREATURES[crypto.randomInt(CREATURES.length)] + " " + crypto.randomInt(10, 100);
 }
+function signGuestId(id) {
+  return crypto.createHmac("sha256", process.env.DEEPDIVE_REDIS_REST_TOKEN)
+    .update("deepdive-daily-guest:" + id).digest("hex");
+}
+function readGuestCookie(req) {
+  const cookie = String(req.headers?.cookie || "");
+  const part = cookie.split(";").map(value => value.trim()).find(value => value.startsWith("dd_daily_guest="));
+  if (!part) return null;
+  const value = part.slice("dd_daily_guest=".length);
+  const pieces = value.split(".");
+  if (pieces.length !== 2 || !/^[a-f0-9]{32}$/i.test(pieces[0]) || !/^[a-f0-9]{64}$/i.test(pieces[1])) return null;
+  const id = pieces[0].toLowerCase(), provided = Buffer.from(pieces[1].toLowerCase(), "hex");
+  const expected = Buffer.from(signGuestId(id), "hex");
+  if (provided.length !== expected.length || !crypto.timingSafeEqual(provided, expected)) return null;
+  return id;
+}
+function resolveGuestId(req, res, createIfMissing = false) {
+  const existing = readGuestCookie(req);
+  if (existing) return existing;
+  if (!createIfMissing) throw new Error("Your Daily Dive session is missing. Refresh the page to start a new guest session.");
+  const id = crypto.randomBytes(16).toString("hex");
+  const signature = signGuestId(id);
+  res.setHeader("Set-Cookie", "dd_daily_guest=" + id + "." + signature + "; Path=/; Max-Age=31536000; HttpOnly; Secure; SameSite=Lax");
+  return id;
+}
 function keyAttempt(id) { return "deepdive:daily:attempt:" + id; }
 function keyMeta(day, guest) { return "deepdive:daily:meta:" + day + ":" + guest; }
 function keyBoard(day) { return "deepdive:daily:leaderboard:" + day; }
@@ -302,8 +327,7 @@ module.exports = async function handler(req, res) {
   try {
     const day = dateKey(now);
     if (action === "info") {
-      const guestId = String(body.guestId || "").slice(0,80);
-      if (!/^[a-f0-9-]{20,80}$/i.test(guestId)) return res.status(400).json({ error: "Refresh the page and try again." });
+      const guestId = resolveGuestId(req, res, true);
       const meta = await getJson(keyMeta(day, guestId));
       const profile = await getJson(keyProfile(guestId));
       return res.status(200).json({
@@ -313,7 +337,7 @@ module.exports = async function handler(req, res) {
       });
     }
     if (action === "leaderboard") {
-      const guestId = String(body.guestId || "").slice(0,80);
+      const guestId = resolveGuestId(req, res, true);
       const raw = await redis(["HGETALL", keyBoard(day)]);
       const all = sortedEntries(raw);
       const ownIndex = guestId ? all.findIndex(e => e.guestId === guestId) : -1;
@@ -323,8 +347,7 @@ module.exports = async function handler(req, res) {
         yourEntry: ownIndex >= 0 ? publicBoardRow(all[ownIndex], ownIndex+1) : null
       });
     }
-    const guestId = String(body.guestId || "").slice(0,80);
-    if (!/^[a-f0-9-]{20,80}$/i.test(guestId)) return res.status(400).json({ error: "Your guest identity is missing. Refresh and try again." });
+    const guestId = resolveGuestId(req, res, false);
 
     if (action === "start") {
       const metaKey = keyMeta(day, guestId);
@@ -433,4 +456,4 @@ module.exports = async function handler(req, res) {
   }
 };
 
-module.exports._test = { dateKey, dailyPrompts, tier, safeAttempt, priorDay };
+module.exports._test = { dateKey, dailyPrompts, tier, safeAttempt, priorDay, signGuestId, readGuestCookie };
