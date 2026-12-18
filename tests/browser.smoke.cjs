@@ -1,0 +1,100 @@
+const http=require("node:http"),fs=require("node:fs"),path=require("node:path"),{spawn}=require("node:child_process"),assert=require("node:assert/strict");
+let attempt=null,rankedDone=false,hintUsed=false,board=[];
+const day="2026-12-18",prompts=Array.from({length:7},(_,i)=>"QA prompt "+(i+1));
+function reply(res,status,obj){res.writeHead(status,{"content-type":"application/json","cache-control":"no-store"});res.end(JSON.stringify(obj));}
+function publicAttempt(){return {attemptId:attempt.id,token:attempt.token,date:day,alias:attempt.alias,ranked:attempt.ranked,status:attempt.status,round:Math.min(7,attempt.index+1),roundCount:7,score:attempt.score,depth:attempt.depth,correct:attempt.correct,deadlineAt:attempt.status==="complete"?0:attempt.deadlineAt,serverNow:Date.now(),currentPrompt:attempt.status==="complete"?"":prompts[attempt.index],results:attempt.results,hintUsed,elapsedMs:Date.now()-attempt.startedAt};}
+const server=http.createServer(async(req,res)=>{
+ const u=new URL(req.url,"http://127.0.0.1");
+ if(req.method==="GET"&&u.pathname==="/"){res.writeHead(200,{"content-type":"text/html"});return res.end(fs.readFileSync(path.join(process.cwd(),"index.html")));}
+ if(req.method!=="POST")return reply(res,404,{error:"not found"});
+ let raw="";for await(const c of req)raw+=c;let b={};try{b=JSON.parse(raw)}catch{}
+ if(u.pathname==="/api/validate")return reply(res,200,{valid:!!b.answer.trim(),canonical_answer:b.answer,rarity:52,reason:"Accepted by browser smoke test.",correction:"",correction_confidence:0});
+ if(u.pathname==="/api/daily"){
+  if(b.action==="info")return reply(res,200,{date:day,timeZone:"Asia/Shanghai",promptCount:7,secondsPerPrompt:25,rankedStarted:!!attempt,rankedComplete:rankedDone,alias:attempt?.alias||"",profile:{streak:2,totalPoints:120,bestScore:120,dives:2}});
+  if(b.action==="leaderboard")return reply(res,200,{date:day,totalEntries:board.length,entries:board,yourRank:board.length?1:null,yourEntry:board[0]||null});
+  if(b.action==="start"){let resumed=false;if(attempt&&attempt.status==="playing")resumed=true;else attempt={id:"test-attempt",token:"test-token",alias:"Bright Manta 42",ranked:!rankedDone,status:"playing",index:0,score:0,depth:0,correct:0,startedAt:Date.now(),deadlineAt:Date.now()+25000,results:[]};return reply(res,200,{attempt:publicAttempt(),resumed});}
+  if(!attempt||b.attemptId!==attempt.id||b.token!==attempt.token)return reply(res,401,{error:"expired"});
+  if(b.action==="hint"){if(hintUsed)return reply(res,409,{error:"already used"});hintUsed=true;return reply(res,200,{hints:["Common example","Unusual example","Very obscure example"],hintUsed:true,message:"No points penalty"});}
+  if(b.action==="submit"){if(Number(b.round)!==attempt.index+1)return reply(res,200,{duplicate:true,attempt:publicAttempt()});if(b.answer.toLowerCase()==="nope")return reply(res,200,{verdict:{valid:false,reason:"Try another answer."},attempt:publicAttempt()});attempt.results.push({prompt:prompts[attempt.index],answer:b.answer,valid:true,rarity:70,tier:"Deep Cut",points:85,reason:"Accepted"});attempt.score+=85;attempt.depth+=850;attempt.correct++;attempt.index++;if(attempt.index===7){attempt.status="complete";rankedDone=attempt.ranked;if(attempt.ranked)board=[{rank:1,alias:attempt.alias,score:attempt.score,depth:attempt.depth,correct:attempt.correct,elapsedMs:Date.now()-attempt.startedAt}];}else attempt.deadlineAt=Date.now()+25000;return reply(res,200,{verdict:{valid:true,rarity:70,canonical_answer:b.answer},attempt:publicAttempt()});}
+  return reply(res,400,{error:"unknown action"});
+ }
+ if(u.pathname==="/api/rooms")return reply(res,503,{error:"Rooms disabled in smoke tests."});
+ return reply(res,404,{error:"not found"});
+});
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+(async()=>{
+ await new Promise((resolve,reject)=>server.listen(4173,"127.0.0.1",resolve).once("error",reject));
+ const chrome=spawn("/usr/bin/chromium",["--headless=new","--no-sandbox","--disable-gpu","--disable-dev-shm-usage","--remote-debugging-port=9222","--user-data-dir=/tmp/dd-smoke-"+process.pid,"about:blank"],{stdio:"ignore"});
+ try{
+  let target=null;
+  for(let i=0;i<60&&!target;i++){try{target=await fetch("http://127.0.0.1:9222/json/new?http://127.0.0.1:4173/",{method:"PUT"}).then(r=>r.json());}catch{await sleep(250);}}
+  assert.ok(target,"Chromium started");
+  let nextId=0;const pending=new Map(),runtimeErrors=[];const ws=new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolve,reject)=>{ws.addEventListener("open",resolve,{once:true});ws.addEventListener("error",reject,{once:true});});
+  ws.addEventListener("message",ev=>{const m=JSON.parse(ev.data);if(m.method==="Runtime.exceptionThrown")runtimeErrors.push(m.params.exceptionDetails?.text||"runtime exception");if(m.id&&pending.has(m.id)){const p=pending.get(m.id);pending.delete(m.id);m.error?p.reject(new Error(JSON.stringify(m.error))):p.resolve(m.result);}});
+  const send=(method,params={})=>new Promise((resolve,reject)=>{let id=++nextId;pending.set(id,{resolve,reject});ws.send(JSON.stringify({id,method,params}));});
+  const evaluate=async expression=>{const r=await send("Runtime.evaluate",{expression,returnByValue:true,awaitPromise:true,userGesture:true});if(r.exceptionDetails)throw new Error(r.exceptionDetails.text||"Browser JS error");return r.result?.value;};
+  const wait=async expression=>{const end=Date.now()+9000;while(Date.now()<end){if(await evaluate(expression))return;await sleep(100);}throw new Error("Timeout: "+expression);};
+  const click=sel=>evaluate("document.querySelector("+JSON.stringify(sel)+").click()");
+  const set=(sel,val)=>evaluate("(()=>{const e=document.querySelector("+JSON.stringify(sel)+");e.value="+JSON.stringify(val)+";e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));return true})()");
+  await send("Runtime.enable");await send("Page.enable");await send("Page.navigate",{url:"http://127.0.0.1:4173/"});
+  await wait("document.readyState==='complete'");
+  await wait("document.getElementById('dailyDate').textContent.startsWith('"+day+"')");
+  await click("#dailyStart");await wait("!document.getElementById('dailyGamePanel').classList.contains('hidden')");
+  await click("#dailyHint");await wait("!document.getElementById('dailyHintOutput').hidden");
+  await set("#dailyAnswer","nope");await click("#dailySubmit");await wait("document.getElementById('dailyStatus').textContent.includes('Not accepted')");
+  for(let i=1;i<=7;i++){await set("#dailyAnswer","daily answer "+i);await click("#dailySubmit");if(i<7)await wait("document.getElementById('dailyRoundLabel').textContent==='PROMPT "+(i+1)+" OF 7'");else await wait("!document.getElementById('dailyResultPanel').classList.contains('hidden')");}
+  assert.equal(await evaluate("document.getElementById('dailyFinalScore').textContent"),"595 / 700");
+  await wait("document.getElementById('dailyFinalRank').textContent.includes('#1')");
+  await click("#dailyBackHome");await wait("!document.getElementById('modePanel').classList.contains('hidden')");
+
+  await click(".mode[data-mode='classic']");await set("#matchRounds","1");await set("#playStyle","bot");await set("#difficulty","easy");
+  await evaluate("window.__oldRandom=Math.random;Math.random=()=>0.1");
+  await click("#start");await wait("!document.getElementById('trivia').classList.contains('hidden')");
+  await set("#answer","Otter");await click("#submit");await wait("!document.getElementById('reveal').classList.contains('hidden')");
+  assert.ok((await evaluate("document.getElementById('results').innerText")).includes("No verified answer"));
+  await evaluate("Math.random=window.__oldRandom");
+  await click("#next");await wait("!document.getElementById('board').classList.contains('hidden')");await click("#reset");await wait("!document.getElementById('setup').classList.contains('hidden')");
+
+  const games=["bubble","tug","golf","reaction","memory"];
+  for(const mini of games){
+    await click(".mode[data-mode='showdown']");await set("#matchRounds","1");await set("#playStyle","solo");
+    await click("[data-mini='"+mini+"']");await click("#start");
+    await wait("!document.getElementById('trivia').classList.contains('hidden')");
+    await set("#answer","Otter");await click("#submit");await wait("!document.getElementById('miniPanel').classList.contains('hidden')");
+    await click("#miniAction");
+    if(mini==="bubble"){
+      await evaluate("(()=>{const c=document.getElementById('canvas'),r=c.getBoundingClientRect();for(const [x,y] of [[112,143],[246,143],[380,143],[514,143],[648,143],[112,275],[246,275],[380,275],[514,275],[648,275]])c.dispatchEvent(new MouseEvent('click',{clientX:r.left+x*r.width/760,clientY:r.top+y*r.height/420,bubbles:true}));return true})()");
+      await wait("document.getElementById('miniAction').textContent==='Show results'");
+    }else if(mini==="tug"){
+      await evaluate("(async()=>{for(let i=0;i<55;i++){document.dispatchEvent(new KeyboardEvent('keydown',{code:'Space',bubbles:true}));await new Promise(r=>setTimeout(r,225));if(document.getElementById('miniAction').textContent==='Show results')break;}return true})()");
+      await wait("document.getElementById('miniAction').textContent==='Show results'");
+    }else if(mini==="golf"){
+      for(let shot=0;shot<3;shot++){
+        await evaluate("(()=>{const c=document.getElementById('canvas');c.setPointerCapture=()=>{};const r=c.getBoundingClientRect(),b=window.gball||{x:88,y:210},x=r.left+Math.max(8,b.x-65)*r.width/760,y=r.top+b.y*r.height/420;const init={clientX:x,clientY:y,pointerId:1,bubbles:true};c.dispatchEvent(new PointerEvent('pointerdown',init));c.dispatchEvent(new PointerEvent('pointerup',init));return true})()");
+        await sleep(1600);
+        if(await evaluate("document.getElementById('miniAction').textContent==='Show results'"))break;
+      }
+      await wait("document.getElementById('miniAction').textContent==='Show results'");
+    }else if(mini==="reaction"){
+      await wait("document.getElementById('miniStatus').textContent.includes('GO!')",5500);
+      await evaluate("(()=>{const c=document.getElementById('canvas'),r=c.getBoundingClientRect();c.dispatchEvent(new MouseEvent('click',{clientX:r.left+r.width/2,clientY:r.top+r.height/2,bubbles:true}));return true})()");
+      await wait("document.getElementById('miniAction').textContent==='Show results'");
+    }else{
+      await wait("document.getElementById('miniStatus').textContent.includes('repeat the six squares')",5500);
+      await evaluate("(async()=>{const c=document.getElementById('canvas'),r=c.getBoundingClientRect(),x=r.left+256*r.width/760,y=r.top+150*r.height/420;for(let i=0;i<9;i++){c.dispatchEvent(new MouseEvent('click',{clientX:x,clientY:y,bubbles:true}));if(document.getElementById('miniAction').textContent==='Show results')break;await new Promise(r=>setTimeout(r,100));}return true})()");
+      await wait("document.getElementById('miniAction').textContent==='Show results'");
+    }
+    await click("#miniAction");await wait("!document.getElementById('reveal').classList.contains('hidden')");
+    const results=await evaluate("document.getElementById('results').innerText");
+    const label={bubble:"Bubble Pop",tug:"Tug of War",golf:"Pool Minigolf",reaction:"Reaction Rush",memory:"Memory Grid"}[mini];
+    assert.ok(results.includes(label),mini+" result label missing");
+    console.log("PASS browser mini-game: "+label);
+    await click("#next");
+    await click("#reset");await wait("!document.getElementById('setup').classList.contains('hidden')");
+  }
+  assert.deepEqual(runtimeErrors,[],"No uncaught browser JavaScript exceptions");
+  console.log("PASS browser smoke: Daily 7-round flow, retry, hint, leaderboard, Easy pass branch, all five mini-games through browser input; no uncaught browser exceptions.");
+  ws.close();
+ }finally{chrome.kill("SIGTERM");server.close();}
+})().catch(e=>{console.error(e);process.exit(1);});
