@@ -41,6 +41,7 @@ assert.equal(weakCorrection.correction, "");
     const payload = JSON.parse(options.body);
     assert.equal(payload.temperature, 0);
     assert.equal(payload.top_p, 1);
+    assert.ok(payload.messages[0].content.includes("Eswatini is niche"), "the shared judge must include explicit rarity anchors");
     assert.equal(payload.response_format.json_schema.schema.properties.rarity_band.enum.length, 8);
     return {
       ok: true,
