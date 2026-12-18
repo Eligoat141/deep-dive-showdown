@@ -39,9 +39,9 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   const set=(sel,val)=>evaluate("(()=>{const e=document.querySelector("+JSON.stringify(sel)+");e.value="+JSON.stringify(val)+";e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));return true})()");
   await send("Runtime.enable");await send("Page.enable");await send("Page.navigate",{url:"http://127.0.0.1:4173/"});
   await wait("document.readyState==='complete'");
-  assert.ok((await evaluate("document.getElementById('difficultyHelp').textContent")).includes("Medium"),"Medium bot explanation should be visible by default");
-  await set("#difficulty","easy");assert.ok((await evaluate("document.getElementById('difficultyHelp').textContent")).includes("Slower reactions"),"Easy bot explanation should update");
-  await set("#difficulty","hard");assert.ok((await evaluate("document.getElementById('difficultyHelp').textContent")).includes("Faster reactions"),"Hard bot explanation should update");
+  assert.ok((await evaluate("document.getElementById('difficultyHelp').textContent")).includes("Around an average player"),"Medium should target an ordinary player");
+  await set("#difficulty","easy");assert.ok((await evaluate("document.getElementById('difficultyHelp').textContent")).includes("Below an average player"),"Easy should be below average");
+  await set("#difficulty","hard");assert.ok((await evaluate("document.getElementById('difficultyHelp').textContent")).includes("A little above average"),"Hard should be only a little above average");
   await set("#difficulty","medium");
   await wait("document.getElementById('dailyDate').textContent.startsWith('"+day+"')");
   await click("#dailyStart");await wait("!document.getElementById('dailyGamePanel').classList.contains('hidden')");
@@ -166,6 +166,19 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
     console.log("PASS bot mini-game: "+mini);
     await click("#next");await click("#reset");await wait("!document.getElementById('setup').classList.contains('hidden')");
   }
+
+  // Mobile touch layout: the canvas and primary control must fit an iPhone-sized viewport.
+  await send("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:1,mobile:true});
+  await click(".mode[data-mode='showdown']");await set("#matchRounds","1");await set("#playStyle","bot");
+  await click("[data-mini='bubble']");await click("#start");await wait("!document.getElementById('trivia').classList.contains('hidden')");
+  await set("#answer","Otter");await click("#submit");await wait("!document.getElementById('miniPanel').classList.contains('hidden')");
+  await click("#miniAction");await wait("document.getElementById('miniAction').textContent.startsWith('POP BUBBLES')");
+  const mobile=await evaluate("JSON.stringify({viewport:innerWidth,scroll:document.documentElement.scrollWidth,canvas:document.getElementById('canvas').getBoundingClientRect().width,action:document.getElementById('miniAction').getBoundingClientRect().height,touch:getComputedStyle(document.getElementById('canvas')).touchAction})");
+  const mobileLayout=JSON.parse(mobile);
+  assert.ok(mobileLayout.scroll<=mobileLayout.viewport+1,"Mini-game must not create horizontal page scrolling on mobile: "+mobile);
+  assert.ok(mobileLayout.canvas>=280&&mobileLayout.canvas<=mobileLayout.viewport,"Canvas must fit the mobile viewport: "+mobile);
+  assert.ok(mobileLayout.action>=50&&mobileLayout.touch==='none',"Touch controls must be large and gesture-safe: "+mobile);
+  console.log("PASS mobile mini-game: responsive board, no horizontal overflow, touch-safe canvas and large action button.");
 
   assert.deepEqual(runtimeErrors,[],"No uncaught browser JavaScript exceptions");
   console.log("PASS browser smoke: Daily 7-round flow, spelling popup, all five mini-games in solo and bot modes, no uncaught browser exceptions.");
