@@ -82,11 +82,14 @@ global.fetch = async (url, options = {}) => {
   if (String(url).includes("api.openai.com")) {
     const payload = JSON.parse(options.body);
     const submitted = JSON.parse(payload.messages[1].content).submitted_answer;
-    const valid = submitted.toLowerCase() !== "nope";
+    const typo = submitted.toLowerCase() === "mispelled";
+    const valid = submitted.toLowerCase() !== "nope" && !typo;
     const rarity = submitted.toLowerCase().includes("superrare") ? 97 : 78;
     const content = JSON.stringify({
       valid, canonical_answer: submitted.trim(), rarity: valid ? rarity : 0,
-      reason: valid ? "Valid test answer." : "Does not fit this test prompt."
+      reason: valid ? "Valid test answer." : "Does not fit this test prompt.",
+      correction_suggestion: typo ? "misspelled answer" : "",
+      correction_confidence: typo ? 0.99 : 0
     });
     return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content } }] }) };
   }
@@ -155,8 +158,24 @@ async function main() {
   assert.equal(rejected.attempt.round,1);
   assert.equal(rejected.attempt.score,0);
 
-  let state = start.attempt;
-  for(let round=1;round<=7;round++){
+  const typo = await request({
+    action:"submit",guestId:guest,attemptId:start.attempt.attemptId,
+    token:start.attempt.token,round:1,answer:"mispelled"
+  });
+  assert.equal(typo.verdict.valid,false);
+  assert.equal(typo.verdict.correction,"misspelled answer");
+  assert.equal(typo.verdict.correction_confidence,0.99);
+  assert.equal(typo.attempt.round,1);
+  assert.equal(typo.attempt.score,0);
+
+  const corrected = await request({
+    action:"submit",guestId:guest,attemptId:start.attempt.attemptId,
+    token:start.attempt.token,round:1,answer:typo.verdict.correction
+  });
+  assert.equal(corrected.verdict.valid,true);
+  assert.equal(corrected.attempt.round,2);
+  let state = corrected.attempt;
+  for(let round=2;round<=7;round++){
     now += 1000;
     const answer = round===3 ? "superrare answer" : "answer "+round;
     const result = await request({action:"submit",guestId:guest,attemptId:state.attemptId,token:state.token,round,answer});
@@ -225,6 +244,6 @@ async function main() {
   assert.equal(t.dailyPrompts("2026-12-18").length,7);
   assert.deepEqual(t.dailyPrompts("2026-12-18"),t.dailyPrompts("2026-12-18"));
   assert.notDeepEqual(t.dailyPrompts("2026-12-18"),t.dailyPrompts("2026-12-19"));
-  console.log("PASS: daily info, seven shared prompts, fixed Beijing timezone, ranked start, resume, one-use hint, retry, seven correct answers, scoring/depth, idempotency, leaderboard top-100 and rank beyond 100, practice exclusion, timeout, Beijing-midnight rollover, and deterministic shared daily selection.");
+  console.log("PASS: daily info, seven shared prompts, fixed Beijing timezone, ranked start, resume, one-use hint, retry and explicit typo suggestion/acceptance, seven correct answers, scoring/depth, idempotency, leaderboard top-100 and rank beyond 100, practice exclusion, timeout, Beijing-midnight rollover, and deterministic shared daily selection.");
 }
 main().catch(e=>{console.error(e);process.exit(1);});
