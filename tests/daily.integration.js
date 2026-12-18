@@ -103,8 +103,14 @@ function makeRes() {
     end(data){this.body=JSON.parse(data);return this;}
   };
 }
+function guestCookie(id) {
+  const signature = crypto.createHmac("sha256", process.env.DEEPDIVE_REDIS_REST_TOKEN)
+    .update("deepdive-daily-guest:" + id).digest("hex");
+  return "dd_daily_guest=" + id + "." + signature;
+}
 async function request(body, headers = {}) {
-  const req = { method:"POST", body, headers };
+  const cookie = headers.cookie || (body.guestId ? guestCookie(body.guestId) : "");
+  const req = { method:"POST", body, headers: { ...headers, ...(cookie ? { cookie } : {}) } };
   const res = makeRes();
   await handler(req,res);
   if (res.statusCode >= 400) throw new Error("HTTP " + res.statusCode + ": " + JSON.stringify(res.body));
@@ -113,6 +119,13 @@ async function request(body, headers = {}) {
 async function main() {
   const guest = "a".repeat(32);
   const info = await request({ action:"info", guestId:guest });
+  const realBrowser = "e".repeat(32), spoofedBody = "f".repeat(32);
+  const signedInfo = await request({ action:"info", guestId:spoofedBody }, { cookie: guestCookie(realBrowser) });
+  assert.equal(signedInfo.alias,"");
+  const signedStart = await request({ action:"start", guestId:spoofedBody }, { cookie: guestCookie(realBrowser) });
+  assert.equal(signedStart.attempt.alias,signedInfo.alias || signedStart.attempt.alias);
+  assert.ok(signedStart.attempt.attemptId);
+  assert.equal(handler._test.readGuestCookie({headers:{cookie:guestCookie(realBrowser)}}),realBrowser);
   assert.equal(info.promptCount,7);
   assert.equal(info.secondsPerPrompt,25);
   assert.equal(info.timeZone,"Asia/Shanghai");
@@ -134,7 +147,7 @@ async function main() {
   const attemptAfterHint = await request({ action:"get", guestId:guest, attemptId:start.attempt.attemptId, token:start.attempt.token });
   assert.equal(attemptAfterHint.attempt.hintUsed,true);
   const secondHintRes = makeRes();
-  await handler({method:"POST",body:{action:"hint",guestId:guest,attemptId:start.attempt.attemptId,token:start.attempt.token},headers:{}},secondHintRes);
+  await handler({method:"POST",body:{action:"hint",guestId:guest,attemptId:start.attempt.attemptId,token:start.attempt.token},headers:{cookie:guestCookie(guest)}},secondHintRes);
   assert.equal(secondHintRes.statusCode,409);
 
   const rejected = await request({ action:"submit", guestId:guest, attemptId:start.attempt.attemptId, token:start.attempt.token, round:1, answer:"nope" });
