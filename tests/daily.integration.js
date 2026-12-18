@@ -87,6 +87,7 @@ global.fetch = async (url, options = {}) => {
     const rarity = submitted.toLowerCase().includes("superrare") ? 97 : 78;
     const content = JSON.stringify({
       valid, canonical_answer: submitted.trim(), rarity: valid ? rarity : 0,
+      rarity_band: !valid ? "invalid" : rarity >= 94 ? "exceptional" : rarity >= 85 ? "obscure" : rarity >= 66 ? "niche" : rarity >= 46 ? "uncommon" : rarity >= 26 ? "familiar" : rarity >= 11 ? "common" : "obvious",
       reason: valid ? "Valid test answer." : "Does not fit this test prompt.",
       correction_suggestion: typo ? "misspelled answer" : "",
       correction_confidence: typo ? 0.99 : 0
@@ -147,6 +148,8 @@ async function main() {
 
   const hint = await request({ action:"hint", guestId:guest, attemptId:start.attempt.attemptId, token:start.attempt.token });
   assert.equal(hint.hints.length,3);
+  assert.deepEqual(hint.hintDetails.map(item=>item.level),["STARTER","LESS OBVIOUS","DEEP CUT"]);
+  assert.equal(hint.message,"These are examples, not the full answer list. Any correct answer still counts.");
   const attemptAfterHint = await request({ action:"get", guestId:guest, attemptId:start.attempt.attemptId, token:start.attempt.token });
   assert.equal(attemptAfterHint.attempt.hintUsed,true);
   const secondHintRes = makeRes();

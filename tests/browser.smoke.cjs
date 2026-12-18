@@ -42,6 +42,8 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   await wait("document.getElementById('dailyDate').textContent.startsWith('"+day+"')");
   await click("#dailyStart");await wait("!document.getElementById('dailyGamePanel').classList.contains('hidden')");
   await click("#dailyHint");await wait("!document.getElementById('dailyHintOutput').hidden");
+  const hints=await evaluate("document.getElementById('dailyHintOutput').innerText");
+  assert.ok(hints.includes("STARTER")&&hints.includes("LESS OBVIOUS")&&hints.includes("DEEP CUT"),"Daily hint should label the examples by familiarity");
   await set("#dailyAnswer","nope");await click("#dailySubmit");await wait("document.getElementById('dailyStatus').textContent.includes('Not accepted')");
   await set("#dailyAnswer","daily corect");await click("#dailySubmit");
   await wait("!document.getElementById('spellModal').classList.contains('hidden')");
@@ -107,8 +109,58 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
     await click("#next");
     await click("#reset");await wait("!document.getElementById('setup').classList.contains('hidden')");
   }
+  // Bot-mode coverage: opponents must make meaningful game-specific plays and report real scores.
+  const botCases=["bubble","tug","golf","reaction","memory"];
+  for(const mini of botCases){
+    await click(".mode[data-mode='showdown']");await set("#matchRounds","1");await set("#playStyle","bot");await set("#difficulty","medium");
+    await click("[data-mini='"+mini+"']");await click("#start");
+    await wait("!document.getElementById('trivia').classList.contains('hidden')");
+    await set("#answer","Otter");await click("#submit");await wait("!document.getElementById('miniPanel').classList.contains('hidden')");
+    await click("#miniAction");
+    if(mini==="bubble"){
+      await wait("Number(document.getElementById('opponentHud').textContent.replace(/[^0-9]/g,''))>0",2500);
+      await evaluate("(async()=>{const c=document.getElementById('canvas'),r=c.getBoundingClientRect(),pts=[[112,143],[246,143],[380,143],[514,143],[648,143],[112,275],[246,275],[380,275],[514,275],[648,275]];for(let pass=0;pass<3;pass++){for(const [x,y] of pts){c.dispatchEvent(new MouseEvent('click',{clientX:r.left+x*r.width/760,clientY:r.top+y*r.height/420,bubbles:true}));await new Promise(r=>setTimeout(r,45));if(document.getElementById('miniAction').textContent==='Show results')return true;}}return true})()");
+      await wait("document.getElementById('miniAction').textContent==='Show results'",9000);
+      const scoreLine=await evaluate("document.getElementById('miniStatus').textContent");
+      assert.ok(scoreLine.includes('Bot ' ) || scoreLine.includes('BOT ' ),"Bubble bot's result must be reported");
+    }else if(mini==="tug"){
+      await wait("document.getElementById('opponentHud').textContent.includes('%')",1000);
+      const before=await evaluate("document.getElementById('opponentHud').textContent");
+      await sleep(850);
+      const after=await evaluate("document.getElementById('opponentHud').textContent");
+      assert.notEqual(after,before,"Tug bot must actively move the rope");
+      await evaluate("(async()=>{for(let i=0;i<55;i++){document.dispatchEvent(new KeyboardEvent('keydown',{code:'Space',bubbles:true}));await new Promise(r=>setTimeout(r,225));if(document.getElementById('miniAction').textContent==='Show results')break;}return true})()");
+      await wait("document.getElementById('miniAction').textContent==='Show results'",15000);
+    }else if(mini==="golf"){
+      const botStrokes=await evaluate("document.getElementById('opponentHud').textContent");
+      assert.ok(botStrokes.includes('STROKES'),"Golf bot must calculate an actual round");
+      for(let shot=0;shot<3;shot++){
+        await evaluate("(()=>{const c=document.getElementById('canvas');c.setPointerCapture=()=>{};const r=c.getBoundingClientRect(),b={x:88,y:210};const x=r.left+Math.max(8,b.x-65)*r.width/760,y=r.top+b.y*r.height/420;c.dispatchEvent(new PointerEvent('pointerdown',{clientX:x,clientY:y,pointerId:1,bubbles:true}));c.dispatchEvent(new PointerEvent('pointerup',{clientX:x,clientY:y,pointerId:1,bubbles:true}));return true})()");
+        await sleep(1600);if(await evaluate("document.getElementById('miniAction').textContent==='Show results'"))break;
+      }
+      await wait("document.getElementById('miniAction').textContent==='Show results'",7000);
+    }else if(mini==="reaction"){
+      const state=await evaluate("JSON.stringify({target:document.getElementById('opponentHud').textContent,action:document.getElementById('miniAction').textContent,status:document.getElementById('miniStatus').textContent,player:document.getElementById('playerHud').textContent,progress:document.getElementById('progressHud').textContent})"); const target=JSON.parse(state).target;
+      assert.ok(Number(target.replace(/[^0-9]/g,''))>0,"Reaction bot target state: "+state);
+      await wait("document.getElementById('miniStatus').textContent.includes('GO!')",5500);
+      await evaluate("(()=>{const c=document.getElementById('canvas'),r=c.getBoundingClientRect();c.dispatchEvent(new MouseEvent('click',{clientX:r.left+r.width/2,clientY:r.top+r.height/2,bubbles:true}));return true})()");
+      await wait("document.getElementById('miniAction').textContent==='Show results'");
+    }else{
+      const target=await evaluate("document.getElementById('opponentHud').textContent");
+      assert.ok(Number(target.replace(/[^0-9]/g,''))>0,"Memory bot target must be calibrated");
+      await wait("document.getElementById('miniStatus').textContent.includes('repeat the six squares')",5500);
+      await evaluate("(()=>{const c=document.getElementById('canvas'),r=c.getBoundingClientRect(),x=r.left+256*r.width/760,y=r.top+150*r.height/420;for(let i=0;i<2;i++)c.dispatchEvent(new MouseEvent('click',{clientX:x,clientY:y,bubbles:true}));return true})()");
+      await wait("document.getElementById('miniAction').textContent==='Show results'");
+    }
+    await click("#miniAction");await wait("!document.getElementById('reveal').classList.contains('hidden')");
+    const results=await evaluate("document.getElementById('results').innerText");
+    assert.ok(results.includes("Bot:"),mini+" must include a bot result");
+    console.log("PASS bot mini-game: "+mini);
+    await click("#next");await click("#reset");await wait("!document.getElementById('setup').classList.contains('hidden')");
+  }
+
   assert.deepEqual(runtimeErrors,[],"No uncaught browser JavaScript exceptions");
-  console.log("PASS browser smoke: Daily 7-round flow, typo popup with Enter/Escape and Keep My Answer paths, retry, hint, leaderboard, Classic typo popup with Enter acceptance, Easy pass branch, all five mini-games through browser input; no uncaught browser exceptions.");
+  console.log("PASS browser smoke: Daily 7-round flow, spelling popup, all five mini-games in solo and bot modes, no uncaught browser exceptions.");
   ws.close();
  }finally{chrome.kill("SIGTERM");server.close();}
 })().catch(e=>{console.error(e);process.exit(1);});
