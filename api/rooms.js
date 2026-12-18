@@ -1,6 +1,6 @@
 // Deep Dive friend rooms. Redis is accessed only by this server route.
 const ROOM_TTL = 10800;
-const MINI_GAMES = ["darts", "tug", "golf", "reaction", "memory"];
+const MINI_GAMES = ["bubble", "tug", "golf", "reaction", "memory"];
 const recentJudgements = new Map();
 
 const LUA = String.raw`
@@ -222,15 +222,17 @@ elseif action == "next" then
     room.prompt = payload.prompt
     room.phase = "trivia"
     room.phaseEndsAt = now + room.settings.seconds * 1000
-    room.selectedMiniGame = room.settings.miniGame
+    local currentMini = room.selectedMiniGame or room.settings.miniGame
     if room.settings.rotation == "rotate" then
-    local games = {"darts", "tug", "golf", "reaction", "memory"}
-    local current = 1
-    for i,g in ipairs(games) do if g == room.selectedMiniGame then current = i end end
-    room.selectedMiniGame = games[(current % #games) + 1]
-  else
-    room.selectedMiniGame = room.settings.miniGame
-  end
+      local games = {"bubble", "tug", "golf", "reaction", "memory"}
+      local current = 1
+      for i,g in ipairs(games) do
+        if g == currentMini or (currentMini == "darts" and g == "bubble") then current = i end
+      end
+      room.selectedMiniGame = games[(current % #games) + 1]
+    else
+      room.selectedMiniGame = room.settings.miniGame == "darts" and "bubble" or room.settings.miniGame
+    end
     for _,p in ipairs(room.players or {}) do p.triviaPoints = 0; p.miniBonus = 0; p.lastRoundPoints = 0 end
   end
 elseif action == "leave" then
@@ -377,8 +379,8 @@ module.exports = async function handler(req, res) {
       const room = {
         code: roomCode, hostToken: playerToken, hostId: playerId, status:"lobby", phase:"lobby",
         createdAt:now, round:0, prompt:"", phaseEndsAt:0,
-        settings:{mode:"showdown",rounds:5,seconds:25,category:"Everything",rotation:"stay",miniGame:"darts"},
-        selectedMiniGame:"darts", players:[{id:playerId,token:playerToken,name,score:0,answers:{},miniScores:{},left:false,lastSeen:now}],
+        settings:{mode:"showdown",rounds:5,seconds:25,category:"Everything",rotation:"stay",miniGame:"bubble"},
+        selectedMiniGame:"bubble", players:[{id:playerId,token:playerToken,name,score:0,answers:{},miniScores:{},left:false,lastSeen:now}],
         roundResults:[]
       };
       const saved=await redisEval("deepdive:room:"+roomCode,"create",{room},now);
@@ -429,7 +431,7 @@ module.exports = async function handler(req, res) {
       const current=await redisEval(key,"get",{token},now);
       if(current.error)return json(res,401,{error:"Your room session is no longer valid."});
       const submitted=Math.max(0,Math.floor(Number(body.score)||0));
-      const scoreCaps={darts:240,tug:100,golf:430,reaction:1000,memory:950};
+      const scoreCaps={bubble:450,darts:450,tug:100,golf:430,reaction:1000,memory:950};
       const score=Math.min(scoreCaps[current.selectedMiniGame]||1000,submitted);
       const saved=await redisEval(key,"mini-score",{token,score},Date.now());
       if(saved.error)return json(res,409,{error:saved.error==="MINI_SCORE_ALREADY_LOCKED"?"Your mini-game score is already locked.":"The mini-game window has closed."});
@@ -442,7 +444,7 @@ module.exports = async function handler(req, res) {
         seconds:[10,15,20,25,30,45,60,90].includes(Number(body.seconds))?Number(body.seconds):25,
         category:String(body.category||"Everything").slice(0,30),
         rotation:body.rotation==="rotate"?"rotate":"stay",
-        miniGame:MINI_GAMES.includes(body.miniGame)?body.miniGame:"darts"
+        miniGame:MINI_GAMES.includes(body.miniGame)?body.miniGame:"bubble"
       };
       const prompt=String(body.prompt||"").trim().slice(0,120);
       if(!prompt)return json(res,400,{error:"A prompt is required to start the room."});
